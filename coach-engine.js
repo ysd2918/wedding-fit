@@ -480,3 +480,4 @@
     buildAiBriefingPrompt: buildAiBriefingPrompt
   };
 })(window);
+})();
