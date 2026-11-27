@@ -296,6 +296,23 @@
 
   function handleNegotiation(queryText, labelForUser) {
     if (!queryText) return;
+
+    // '취소', '초기화', '원복', '원래' 입력 시 당일 조정 내역만 즉시 복구
+    if (
+      queryText === "reset_day" ||
+      queryText.indexOf("취소") !== -1 ||
+      queryText.indexOf("초기화") !== -1 ||
+      queryText.indexOf("원래") !== -1 ||
+      queryText.indexOf("원복") !== -1
+    ) {
+      delete state.overrides[activeDate];
+      delete state.chats[activeDate];
+      saveState(state);
+      renderAll();
+      appendChatMessage(activeDate, "coach", "오늘 조정 내역을 취소하고 원래 기본 처방으로 되돌렸습니다.");
+      return;
+    }
+
     appendChatMessage(activeDate, "user", labelForUser || queryText);
     const result = CoachEngine.negotiatePlan(queryText, activeDate, currentPlan, state);
     if (result.updatedOverride) {
