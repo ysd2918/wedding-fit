@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>D-Day 웨딩 핏 어댑티브 코치</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-container">
+    <!-- 1. 상단 요약 헤더 -->
+    <header class="top-header">
+      <div class="header-row">
+        <div class="badge-group">
+          <span id="dDayBadge" class="badge badge-primary">D-43</span>
+          <span id="phaseBadge" class="badge badge-sub">1주차 · 신경계 복구기</span>
+        </div>
+        <button id="btnToday" class="btn-ghost-sm" type="button">오늘로 이동</button>
+      </div>
+      <div class="stats-bar">
+        <div class="stat-item">
+          <span class="stat-label">현재 (최근/7일평균)</span>
+          <strong id="currentStatsSummary">69.85kg / 88.0cm</strong>
+        </div>
+        <div class="stat-divider"></div>
+        <div class="stat-item">
+          <span class="stat-label">1/9 정장핏 타겟 (175cm)</span>
+          <strong id="targetStatsSummary">68.0kg / 82.5cm (WHtR 0.47)</strong>
+        </div>
+      </div>
+
+      <!-- 날짜 네비게이션 -->
+      <div class="date-nav">
+        <button id="btnPrevDay" class="btn-nav" type="button" aria-label="이전 날짜">&#9664;</button>
+        <h1 id="activeDateDisplay" class="date-title">2026-11-27 (금)</h1>
+        <button id="btnNextDay" class="btn-nav" type="button" aria-label="다음 날짜">&#9654;</button>
+      </div>
+    </header>
+
+    <!-- 전날 밤 측정 사전 알림 배너 -->
+    <section id="measureAlertBanner" class="alert-banner hidden">
+      <div class="alert-content">
+        <strong id="measureAlertTitle">내일 아침 공식 측정일 예고</strong>
+        <p id="measureAlertText">자기 전 줄자와 체중계를 세면대 앞에 꺼내두세요. 기상 직후·배변 후·물 마시기 전에 측정합니다.</p>
+      </div>
+      <div class="alert-actions">
+        <button id="btnDownloadIcs" class="btn-xs" type="button">폰 캘린더 알람 등록(.ics)</button>
+        <button id="btnEnableNotif" class="btn-xs" type="button">웹 알림 켜기</button>
+      </div>
+    </section>
+
+    <!-- 2. 오늘의 맞춤 처방 카드 -->
+    <section class="card">
+      <div class="card-header">
+        <h2>오늘의 최적 처방</h2>
+        <div class="mode-switch">
+          <button id="btnMode168" class="mode-btn active" type="button">간편 16:8 (기본)</button>
+          <button id="btnMode204" class="mode-btn" type="button">20:4 단식</button>
+        </div>
+      </div>
+
+      <!-- 수분 및 전해질 처방 -->
+      <div id="hydrationPlanBox" class="info-strip">
+        <strong>수분·전해질:</strong> <span id="hydrationPlanText">공복 레몬즙+소금 한 꼬집 (하루 물 2.5L)</span>
+      </div>
+
+      <!-- 식단 타임라인 (무유당 WPI 기본) -->
+      <div class="plan-block">
+        <div class="block-title-row">
+          <h3>식단 스케줄 (무유당 세팅)</h3>
+          <span id="targetMacroText" class="macro-pill">목표 1,750kcal · 단백질 135g</span>
+        </div>
+        <ul id="mealPlanList" class="timeline-list"></ul>
+      </div>
+
+      <!-- 운동 / 휴식 처방 -->
+      <div class="plan-block">
+        <div class="block-title-row">
+          <h3 id="workoutTitle">상체 A + 집 앞 언덕 걷기 15분</h3>
+          <span id="workoutIntensityPill" class="macro-pill pill-accent">RPE 7 (70% 중량)</span>
+        </div>
+        <p id="workoutReasonShort" class="reason-subtext"></p>
+        <ul id="workoutChecklist" class="check-list"></ul>
+      </div>
+    </section>
+
+    <!-- 3. API-Free 근거 제시 & 목표 조정 채팅 세션 -->
+    <section class="card">
+      <div class="card-header">
+        <h2>코치 근거 브리핑 & 목표 조정</h2>
+        <button id="btnCopyBriefing" class="btn-outline-sm" type="button">AI 심층상담 브리핑 복사</button>
+      </div>
+      <div id="chatMessages" class="chat-box" aria-live="polite"></div>
+
+      <!-- 빠른 협상 칩 -->
+      <div id="quickChips" class="chip-row">
+        <button class="chip" data-action="why" type="button">오늘 처방 근거 자세히</button>
+        <button class="chip" data-action="party_tonight" type="button">오늘 저녁 술자리/외식 생김</button>
+        <button class="chip" data-action="swap_workout" type="button">웨이트·러닝 일정 바꾸기</button>
+        <button class="chip" data-action="joint_fatigue" type="button">피로 누적·관절 불편함</button>
+        <button class="chip" data-action="switch_204" type="button">오늘만 20:4로 압축</button>
+      </div>
+
+      <div class="chat-input-row">
+        <input id="chatInput" type="text" placeholder="키워드 입력 (예: 맥주, 휴식 변경, 중량 낮춤, 언덕 시간)" />
+        <button id="btnSendChat" class="btn-primary-sm" type="button">조정</button>
+      </div>
+
+      <!-- 수동 AI 브릿지 JSON 반영 (접이식) -->
+      <details class="sub-details">
+        <summary>외부 AI(Gemini) 처방 코드 수동 붙여넣기</summary>
+        <div class="bridge-box">
+          <textarea id="bridgeJsonInput" rows="3" placeholder="Gemini에서 받은 JSON 처방 코드를 여기에 붙여넣으세요."></textarea>
+          <button id="btnApplyBridgeJson" class="btn-outline-sm" type="button">처방 덮어쓰기</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- 4. 1분 데일리 기록 & 익일 최적 계획 생성 -->
+    <section class="card">
+      <div class="card-header">
+        <h2>오늘 실행 기록 & 내일 경로 재탐색</h2>
+        <span id="logSavedBadge" class="saved-status">미기록</span>
+      </div>
+
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="inputWeight">아침 공복 체중 (kg)</label>
+          <input id="inputWeight" type="number" step="0.05" placeholder="예: 69.85" />
+        </div>
+        <div class="form-group">
+          <label for="inputWaist">복부 둘레 (cm) <small id="measureDueHint">월·금 권장</small></label>
+          <input id="inputWaist" type="number" step="0.1" placeholder="배꼽 높이 힘 빼고" />
+        </div>
+      </div>
+
+      <!-- 단백질 빠른 입력 -->
+      <div class="form-group">
+        <div class="label-row">
+          <label for="inputProtein">누적 단백질 섭취량 (g)</label>
+          <button id="btnResetProtein" class="text-btn" type="button">0g 초기화</button>
+        </div>
+        <input id="inputProtein" type="number" step="1" value="0" />
+        <div class="quick-add-row">
+          <button class="btn-quick" data-protein="30" type="button">+30g (WPI 1스쿱)</button>
+          <button class="btn-quick" data-protein="40" type="button">+40g (WPI 1.5스쿱)</button>
+          <button class="btn-quick" data-protein="12" type="button">+12g (달걀 2개)</button>
+          <button class="btn-quick" data-protein="45" type="button">+45g (살코기 200g)</button>
+        </div>
+      </div>
+
+      <!-- 식단 준수도 -->
+      <div class="form-group">
+        <label>식단 상태</label>
+        <div id="dietStatusGroup" class="seg-group">
+          <button class="seg-btn active" data-val="clean" type="button">계획대로 클린</button>
+          <button class="seg-btn" data-val="moderate" type="button">보통 (일반식 1끼)</button>
+          <button class="seg-btn" data-val="overeat" type="button">청첩장·과식</button>
+        </div>
+      </div>
+
+      <!-- 음주 트래커 -->
+      <div class="form-group">
+        <label>음주 여부</label>
+        <div id="alcoholStatusGroup" class="seg-group">
+          <button class="seg-btn active" data-val="none" type="button">무음주</button>
+          <button class="seg-btn" data-val="light" type="button">방어 선방 (저당맥주·하이볼 1~2잔)</button>
+          <button class="seg-btn" data-val="heavy" type="button">과음 (3잔 이상·안주 과다)</button>
+        </div>
+      </div>
+
+      <!-- 운동 수행 여부 -->
+      <div class="form-group">
+        <label>운동 수행 결과</label>
+        <div id="workoutDoneGroup" class="seg-group">
+          <button class="seg-btn active" data-val="done" type="button">처방 완수</button>
+          <button class="seg-btn" data-val="partial" type="button">일부 수행/대체</button>
+          <button class="seg-btn" data-val="skipped" type="button">미수행 (휴식)</button>
+        </div>
+        <input id="inputWorkoutMemo" class="mt-8" type="text" placeholder="메모 (예: 벤치 60kg 8회, 러닝 5:30 페이스 5km)" />
+      </div>
+
+      <!-- 피로도 / 수면 -->
+      <div class="form-group">
+        <label>수면 및 신체 피로도</label>
+        <div id="fatigueGroup" class="seg-group">
+          <button class="seg-btn" data-val="good" type="button">개운함</button>
+          <button class="seg-btn active" data-val="normal" type="button">보통</button>
+          <button class="seg-btn" data-val="high" type="button">피로 높음·수면부족</button>
+        </div>
+      </div>
+
+      <button id="btnSaveAndAnalyze" class="btn-submit" type="button">
+        오늘 데이터 평가 및 내일 최적 계획 생성
+      </button>
+    </section>
+
+    <!-- 5. 보조 아코디언 메뉴 (평가 요약표 / 설정 / 동기화) -->
+    <details class="card accordion-card">
+      <summary>누적 데이터 평가 요약표 열기</summary>
+      <div id="weeklySummaryContainer" class="accordion-body"></div>
+    </details>
+
+    <details class="card accordion-card">
+      <summary>설정 (테니스 고정 요일 · 목표치 · 알림)</summary>
+      <div class="accordion-body">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="settingTennisDay">테니스 고정 요일</label>
+            <select id="settingTennisDay">
+              <option value="1">월요일</option>
+              <option value="2">화요일</option>
+              <option value="3">수요일</option>
+              <option value="4" selected>목요일</option>
+              <option value="5">금요일</option>
+              <option value="6">토요일</option>
+              <option value="0">일요일</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="settingTargetWaist">목표 복부 둘레 (cm)</label>
+            <input id="settingTargetWaist" type="number" step="0.1" value="82.5" />
+          </div>
+        </div>
+        <button id="btnSaveSettings" class="btn-primary-sm full-width" type="button">설정 저장 및 일정 재정렬</button>
+      </div>
+    </details>
+
+    <details class="card accordion-card">
+      <summary>PC ↔ 모바일 데이터 동기화 (코드 복사 / GitHub Gist)</summary>
+      <div class="accordion-body">
+        <p class="help-text">1초 코드 동기화: 아래 코드 복사 후 카톡 나에게 보내기로 다른 기기에 붙여넣으세요.</p>
+        <textarea id="syncCodeTextarea" rows="3" placeholder="동기화 코드가 여기에 표시됩니다."></textarea>
+        <div class="btn-row">
+          <button id="btnExportCode" class="btn-outline-sm" type="button">내 기록 코드로 복사</button>
+          <button id="btnImportCode" class="btn-primary-sm" type="button">붙여넣은 코드 불러오기</button>
+        </div>
+        <hr class="divider" />
+        <p class="help-text">GitHub Gist 자동 연동 (선택): Personal Access Token(gist 권한) 입력 시 클라우드 백업됩니다.</p>
+        <div class="form-grid">
+          <input id="gistTokenInput" type="password" placeholder="GitHub Token (ghp_...)" />
+          <input id="gistIdInput" type="text" placeholder="Gist ID (최초 저장 시 자동생성)" />
+        </div>
+        <div class="btn-row mt-8">
+          <button id="btnGistSave" class="btn-outline-sm" type="button">Gist에 백업 저장</button>
+          <button id="btnGistLoad" class="btn-outline-sm" type="button">Gist에서 불러오기</button>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <script src="coach-engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
