@@ -5,6 +5,8 @@
   const GIST_META_KEY = "wedding_fit_coach_v2_gist";
 
   let memoryFallbackState = null;
+  let autoSyncTimer = null;
+  let isSyncingGist = false;
 
   function getDefaultTodayStr() {
     const now = new Date();
@@ -16,6 +18,7 @@
 
   function createInitialState() {
     return {
+      updatedAt: 0,
       settings: {
         tennisDay: 4,
         targetWaist: 82.5,
@@ -23,7 +26,6 @@
       },
       logs: {},
       overrides: {},
-      checks: {},
       chats: {}
     };
   }
@@ -39,12 +41,24 @@
     }
   }
 
-  function saveState(nextState) {
+  function saveState(nextState, options) {
+    const opts = options || {};
+    const touchTime = opts.touchTime !== false;
+    const syncGist = opts.syncGist !== false;
+
+    if (touchTime) {
+      nextState.updatedAt = Date.now();
+    }
     memoryFallbackState = nextState;
+
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
     } catch (e) {
       console.warn("로컬 저장소 접근 제한으로 메모리 모드로 유지됩니다.", e);
+    }
+
+    if (syncGist) {
+      scheduleAutoGistSave();
     }
   }
 
@@ -135,7 +149,7 @@
         greet += "\n\n※ 알림: 내일 아침은 체중·복부 둘레 공식 측정일입니다. 오늘 밤 자기 전 줄자를 미리 챙겨두세요.";
       }
       state.chats[dateStr] = [{ role: "coach", text: greet }];
-      saveState(state);
+      saveState(state, { touchTime: false, syncGist: false });
     }
   }
 
@@ -204,24 +218,14 @@
     el("workoutIntensityPill").textContent = currentPlan.workoutIntensity;
     el("workoutReasonShort").textContent = currentPlan.workoutReasonShort;
 
-    const checkUl = el("workoutChecklist");
-    checkUl.innerHTML = "";
-    const dayChecks = (state.checks && state.checks[activeDate]) || {};
-    currentPlan.workoutItems.forEach(function (item, idx) {
+    // 운동 체크박스 없이 순수 안내 항목으로 렌더링
+    const workoutUl = el("workoutChecklist");
+    workoutUl.className = "timeline-list";
+    workoutUl.innerHTML = "";
+    currentPlan.workoutItems.forEach(function (item) {
       const li = document.createElement("li");
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = !!dayChecks[idx];
-      cb.addEventListener("change", function () {
-        if (!state.checks[activeDate]) state.checks[activeDate] = {};
-        state.checks[activeDate][idx] = cb.checked;
-        saveState(state);
-      });
-      const span = document.createElement("span");
-      span.textContent = item;
-      li.appendChild(cb);
-      li.appendChild(span);
-      checkUl.appendChild(li);
+      li.textContent = item;
+      workoutUl.appendChild(li);
     });
 
     // 4. Coaching Chat
@@ -297,7 +301,6 @@
   function handleNegotiation(queryText, labelForUser) {
     if (!queryText) return;
 
-    // '취소', '초기화', '원복', '원래' 입력 시 당일 조정 내역만 즉시 복구
     if (
       queryText === "reset_day" ||
       queryText.indexOf("취소") !== -1 ||
@@ -337,7 +340,6 @@
         const prevEve = CoachEngine.addDays(cursor, -1).replace(/-/g, "");
         const morning = cursor.replace(/-/g, "");
 
-        // 전날 밤 21:30 사전 알림
         lines.push(
           "BEGIN:VEVENT",
           "UID:eve-" + morning + "@weddingfit",
@@ -348,7 +350,6 @@
           "END:VEVENT"
         );
 
-        // 당일 아침 07:00 측정 알림
         lines.push(
           "BEGIN:VEVENT",
           "UID:morn-" + morning + "@weddingfit",
@@ -374,33 +375,88 @@
     URL.revokeObjectURL(url);
   }
 
-  function loadGistMeta() {
+  function getGistMeta() {
     try {
       const raw = window.localStorage.getItem(GIST_META_KEY);
-      if (!raw) return;
+      if (!raw) return { token: "", gistId: "" };
       const meta = JSON.parse(raw);
-      if (meta.token) el("gistTokenInput").value = meta.token;
-      if (meta.gistId) el("gistIdInput").value = meta.gistId;
+      return {
+        token: (meta.token || "").trim(),
+        gistId: (meta.gistId || "").trim()
+      };
     } catch (e) {
-      // ignore
+      return { token: "", gistId: "" };
     }
+  }
+
+  function loadGistMetaToInputs() {
+    const meta = getGistMeta();
+    if (meta.token) el("gistTokenInput").value = meta.token;
+    if (meta.gistId) el("gistIdInput").value = meta.gistId;
   }
 
   function saveGistMeta(token, gistId) {
     try {
-      window.localStorage.setItem(GIST_META_KEY, JSON.stringify({ token: token, gistId: gistId }));
+      window.localStorage.setItem(
+        GIST_META_KEY,
+        JSON.stringify({ token: (token || "").trim(), gistId: (gistId || "").trim() })
+      );
     } catch (e) {
       // ignore
     }
   }
 
-  async function saveToGist() {
-    const token = el("gistTokenInput").value.trim();
-    let gistId = el("gistIdInput").value.trim();
+  function mergeStatesByTimestamp(localSt, remoteSt) {
+    const localTime = Number(localSt.updatedAt || 0);
+    const remoteTime = Number(remoteSt.updatedAt || 0);
+    const base = remoteTime > localTime ? createInitialState() : Object.assign(createInitialState(), localSt);
+
+    base.settings = Object.assign(
+      {},
+      remoteTime > localTime ? localSt.settings : remoteSt.settings,
+      remoteTime > localTime ? remoteSt.settings : localSt.settings
+    );
+
+    const allLogDates = new Set(Object.keys(localSt.logs || {}).concat(Object.keys(remoteSt.logs || {})));
+    base.logs = {};
+    allLogDates.forEach(function (d) {
+      const l1 = localSt.logs && localSt.logs[d];
+      const l2 = remoteSt.logs && remoteSt.logs[d];
+      if (!l1) {
+        base.logs[d] = l2;
+      } else if (!l2) {
+        base.logs[d] = l1;
+      } else {
+        const t1 = Date.parse(l1.savedAt || 0) || 0;
+        const t2 = Date.parse(l2.savedAt || 0) || 0;
+        base.logs[d] = t2 >= t1 ? l2 : l1;
+      }
+    });
+
+    base.overrides = remoteTime > localTime
+      ? Object.assign({}, localSt.overrides || {}, remoteSt.overrides || {})
+      : Object.assign({}, remoteSt.overrides || {}, localSt.overrides || {});
+
+    base.chats = remoteTime > localTime
+      ? Object.assign({}, localSt.chats || {}, remoteSt.chats || {})
+      : Object.assign({}, remoteSt.chats || {}, localSt.chats || {});
+
+    base.updatedAt = Math.max(localTime, remoteTime);
+    return base;
+  }
+
+  async function saveToGist(options) {
+    const opts = options || {};
+    const silent = !!opts.silent;
+    const token = el("gistTokenInput").value.trim() || getGistMeta().token;
+    let gistId = el("gistIdInput").value.trim() || getGistMeta().gistId;
+
     if (!token) {
-      alert("GitHub Personal Access Token(gist 권한)을 먼저 입력해 주세요.");
+      if (!silent) alert("GitHub Personal Access Token(gist 권한)을 먼저 입력해 주세요.");
       return;
     }
+    if (isSyncingGist) return;
+    isSyncingGist = true;
 
     const payload = {
       description: "Wedding Fit Adaptive Coach Backup",
@@ -427,243 +483,4 @@
       if (!res.ok) throw new Error("GitHub 응답 오류 (" + res.status + ")");
       const data = await res.json();
       gistId = data.id;
-      el("gistIdInput").value = gistId;
-      saveGistMeta(token, gistId);
-      alert("비공개 Gist 백업 완료! 다른 기기에서 Gist ID(" + gistId + ")와 토큰으로 즉시 불러올 수 있습니다.");
-    } catch (err) {
-      alert("Gist 저장 실패: " + err.message);
-    }
-  }
-
-  async function loadFromGist() {
-    const token = el("gistTokenInput").value.trim();
-    const gistId = el("gistIdInput").value.trim();
-    if (!token || !gistId) {
-      alert("GitHub Token과 Gist ID를 모두 입력해 주세요.");
-      return;
-    }
-
-    try {
-      const res = await fetch("https://api.github.com/gists/" + gistId, {
-        headers: {
-          Authorization: "Bearer " + token,
-          Accept: "application/vnd.github+json"
-        }
-      });
-      if (!res.ok) throw new Error("GitHub 응답 오류 (" + res.status + ")");
-      const data = await res.json();
-      const fileObj = data.files && data.files["wedding_fit_state.json"];
-      if (!fileObj || !fileObj.content) throw new Error("백업 파일을 찾을 수 없습니다.");
-      state = Object.assign(createInitialState(), JSON.parse(fileObj.content));
-      saveState(state);
-      saveGistMeta(token, gistId);
-      renderAll();
-      alert("Gist에서 최신 기록을 성공적으로 불러왔습니다.");
-    } catch (err) {
-      alert("Gist 불러오기 실패: " + err.message);
-    }
-  }
-
-  function initEvents() {
-    bindSegGroups();
-
-    el("btnPrevDay").addEventListener("click", function () {
-      activeDate = CoachEngine.addDays(activeDate, -1);
-      renderAll();
-    });
-
-    el("btnNextDay").addEventListener("click", function () {
-      activeDate = CoachEngine.addDays(activeDate, 1);
-      renderAll();
-    });
-
-    el("btnToday").addEventListener("click", function () {
-      activeDate = getDefaultTodayStr();
-      renderAll();
-    });
-
-    el("btnMode168").addEventListener("click", function () {
-      handleDietModeSwitch("168");
-    });
-
-    el("btnMode204").addEventListener("click", function () {
-      handleDietModeSwitch("204");
-    });
-
-    // 단백질 빠른 추가 버튼
-    document.querySelectorAll(".btn-quick").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        const addVal = Number(btn.getAttribute("data-protein") || 0);
-        const curVal = Number(el("inputProtein").value || 0);
-        el("inputProtein").value = curVal + addVal;
-      });
-    });
-
-    el("btnResetProtein").addEventListener("click", function () {
-      el("inputProtein").value = 0;
-    });
-
-    // 빠른 협상 칩
-    el("quickChips").addEventListener("click", function (ev) {
-      const chip = ev.target.closest(".chip");
-      if (!chip) return;
-      const action = chip.getAttribute("data-action");
-      handleNegotiation(action, chip.textContent);
-    });
-
-    el("btnSendChat").addEventListener("click", function () {
-      const val = el("chatInput").value.trim();
-      if (!val) return;
-      el("chatInput").value = "";
-      handleNegotiation(val, val);
-    });
-
-    el("chatInput").addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        el("btnSendChat").click();
-      }
-    });
-
-    // AI 브리핑 복사
-    el("btnCopyBriefing").addEventListener("click", async function () {
-      const promptText = CoachEngine.buildAiBriefingPrompt(activeDate, currentPlan, state);
-      const ok = await copyTextSafe(promptText);
-      alert(
-        ok
-          ? "누적 데이터와 상담 브리핑이 복사되었습니다. Gemini 채팅창에 붙여넣어 상담하세요!"
-          : "복사 권한이 제한되었습니다. 브라우저 설정을 확인해 주세요."
-      );
-    });
-
-    // 외부 AI JSON 처방 적용
-    el("btnApplyBridgeJson").addEventListener("click", function () {
-      const raw = el("bridgeJsonInput").value.trim();
-      if (!raw) return;
-      try {
-        const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
-        const obj = JSON.parse(cleaned);
-        const targetDate = obj.dateStr || activeDate;
-        if (!state.overrides[targetDate]) state.overrides[targetDate] = {};
-        if (obj.mode) state.overrides[targetDate].mode = obj.mode;
-        if (obj.workoutTitle) state.overrides[targetDate].workoutTitle = obj.workoutTitle;
-        if (obj.workoutIntensity) state.overrides[targetDate].workoutIntensity = obj.workoutIntensity;
-        if (Array.isArray(obj.workoutItems)) state.overrides[targetDate].workoutItems = obj.workoutItems;
-        if (Array.isArray(obj.meals)) state.overrides[targetDate].meals = obj.meals;
-        if (obj.hydration) state.overrides[targetDate].hydration = obj.hydration;
-        if (obj.customNote) state.overrides[targetDate].customNote = obj.customNote;
-
-        saveState(state);
-        activeDate = targetDate;
-        el("bridgeJsonInput").value = "";
-        renderAll();
-        appendChatMessage(activeDate, "coach", "외부 AI 처방 코드가 성공적으로 반영되었습니다.");
-      } catch (e) {
-        alert("JSON 형식이 올바르지 않습니다. 중괄호 { ... } 부분만 정확히 붙여넣어 주세요.");
-      }
-    });
-
-    // 일일 기록 저장 및 익일 경로 재탐색
-    el("btnSaveAndAnalyze").addEventListener("click", function () {
-      const wRaw = el("inputWeight").value.trim();
-      const waistRaw = el("inputWaist").value.trim();
-
-      const logEntry = {
-        weight: wRaw ? Number(wRaw) : null,
-        waist: waistRaw ? Number(waistRaw) : null,
-        protein: Number(el("inputProtein").value || 0),
-        diet: getSegValue("dietStatusGroup", "clean"),
-        alcohol: getSegValue("alcoholStatusGroup", "none"),
-        workoutDone: getSegValue("workoutDoneGroup", "done"),
-        memo: el("inputWorkoutMemo").value.trim(),
-        fatigue: getSegValue("fatigueGroup", "normal"),
-        savedAt: new Date().toISOString()
-      };
-
-      state.logs[activeDate] = logEntry;
-      const evaluation = CoachEngine.evaluateTodayAndPreviewTomorrow(activeDate, logEntry, state);
-
-      // 내일 채팅방에도 자동 재탐색 결과 브리핑 등록
-      const tomorrowAlerts = CoachEngine.getMeasureAlertInfo(activeDate);
-      let eveNotice = "";
-      if (tomorrowAlerts.show && tomorrowAlerts.type === "tomorrow_eve") {
-        eveNotice = "\n\n※ 자기 전 체크: 내일 아침은 공식 체중·복부 둘레 측정일입니다!";
-      }
-
-      appendChatMessage(
-        activeDate,
-        "coach",
-        "[오늘 누적 데이터 평가 완료]\n• " + evaluation.evaluationText + eveNotice
-      );
-
-      // 내일 날짜 채팅 초기화 갱신 (어제 기록 변경 즉시 반영)
-      delete state.chats[evaluation.tomorrowStr];
-      saveState(state);
-      renderAll();
-      window.scrollTo({ top: el("chatMessages").offsetTop - 80, behavior: "smooth" });
-    });
-
-    // 알림 및 .ics 다운로드
-    el("btnDownloadIcs").addEventListener("click", generateIcsCalendar);
-
-    el("btnEnableNotif").addEventListener("click", function () {
-      if (!("Notification" in window)) {
-        alert("이 브라우저는 웹 알림을 지원하지 않습니다. 옆의 [.ics 캘린더 등록] 버튼을 사용해 주세요.");
-        return;
-      }
-      Notification.requestPermission().then(function (perm) {
-        if (perm === "granted") {
-          new Notification("웨딩 핏 코치 알림 활성화", {
-            body: "앱 접속 시 측정일 예고 알림을 띄워드립니다."
-          });
-        } else {
-          alert("알림 권한이 거부되었습니다. 스마트폰 기본 캘린더(.ics) 등록을 권장합니다.");
-        }
-      });
-    });
-
-    // 설정 저장
-    el("btnSaveSettings").addEventListener("click", function () {
-      state.settings.tennisDay = Number(el("settingTennisDay").value);
-      state.settings.targetWaist = Number(el("settingTargetWaist").value || 82.5);
-      saveState(state);
-      renderAll();
-      alert("테니스 고정 요일 및 목표 복부 둘레가 반영되어 주간 일정이 재정렬되었습니다.");
-    });
-
-    // 1초 코드 동기화
-    el("btnExportCode").addEventListener("click", async function () {
-      const code = encodeUtf8Base64(JSON.stringify(state));
-      el("syncCodeTextarea").value = code;
-      const ok = await copyTextSafe(code);
-      alert(ok ? "동기화 코드가 클립보드에 복사되었습니다. 카톡 '나에게 보내기'로 다른 기기에 전달하세요." : "아래 텍스트 상자의 코드를 직접 복사해 주세요.");
-    });
-
-    el("btnImportCode").addEventListener("click", function () {
-      const code = el("syncCodeTextarea").value.trim();
-      if (!code) {
-        alert("불러올 동기화 코드를 먼저 텍스트 상자에 붙여넣어 주세요.");
-        return;
-      }
-      try {
-        const decoded = JSON.parse(decodeUtf8Base64(code));
-        state = Object.assign(createInitialState(), decoded);
-        saveState(state);
-        renderAll();
-        alert("기록 동기화가 완료되었습니다!");
-      } catch (e) {
-        alert("유효하지 않은 동기화 코드입니다. 앞뒤 공백 없이 전체 문자열을 복사했는지 확인해 주세요.");
-      }
-    });
-
-    // Gist 동기화
-    el("btnGistSave").addEventListener("click", saveToGist);
-    el("btnGistLoad").addEventListener("click", loadFromGist);
-  }
-
-  document.addEventListener("DOMContentLoaded", function () {
-    loadGistMeta();
-    initEvents();
-    renderAll();
-  });
-})();
+      el("gistIdInput").value
